@@ -46,6 +46,18 @@ npm start
 
 Open <http://localhost:2567>.
 
+### Static / solo-only deployment
+
+To host the game on any static web host without a Colyseus server, build the solo-only bundle:
+
+```bash
+npm run build:static
+```
+
+This writes a self-contained site to `dist/` with no `dist-server/` output. The multiplayer button and screen are hidden, the Colyseus client is omitted from the bundle, and no network connection is attempted. Upload the contents of `dist/` to your static host. Solo play, career progress, settings, audio and assets all work fully offline.
+
+The flag behaves like any Vite environment variable, so you can also set `VITE_MULTIPLAYER=false` in a `.env` file or the build environment when using a custom build command.
+
 ## Controls
 
 | Action | Desktop | Mobile |
@@ -123,6 +135,7 @@ Copy `.env.example` to `.env` if you need overrides.
 | `PORT` | `2567` | HTTP + WebSocket server port |
 | `MATCH_SECONDS` | `444` | Server match duration |
 | `VITE_SERVER_URL` | same origin | Absolute server URL when the client is hosted separately |
+| `VITE_MULTIPLAYER` | enabled | Set to `false` to omit the multiplayer UI and client for a static solo-only build |
 
 In development, when the client runs on ports 5173/5174, the client automatically targets `http://<hostname>:2567`.
 

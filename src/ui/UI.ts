@@ -18,6 +18,7 @@ import { shotAccuracy } from "../../shared/medals";
 import { CareerStore, rankInfo } from "./Career";
 import type { CalloutTone } from "../../shared/streaks";
 import type { KillEvent } from "../../shared/types";
+import { MULTIPLAYER_ENABLED } from "../buildFlags";
 
 export type ScreenName = "menu" | "solo" | "hangar" | "settings" | "tutorial" | "multiplayer" | "lobby" | "pause";
 
@@ -127,6 +128,7 @@ export class UIManager {
 
   constructor() {
     this.loadLocal();
+    if (!MULTIPLAYER_ENABLED) this.hideMultiplayer();
     this.radarCtx = (el<HTMLCanvasElement>("radar")).getContext("2d");
     this.buildAircraftCards();
     this.buildPickers();
@@ -895,15 +897,24 @@ export class UIManager {
     });
   }
 
+  private hideMultiplayer(): void {
+    const button = el("btn-multiplayer");
+    button.classList.add("hidden");
+    button.setAttribute("aria-hidden", "true");
+    button.tabIndex = -1;
+  }
+
   private bindMenus(): void {
     el("btn-solo").addEventListener("click", () => {
       this.updateSoloPreview();
       this.showScreen("solo");
     });
-    el("btn-multiplayer").addEventListener("click", () => {
-      this.showScreen("multiplayer");
-      this.actions?.onRefreshRooms();
-    });
+    if (MULTIPLAYER_ENABLED) {
+      el("btn-multiplayer").addEventListener("click", () => {
+        this.showScreen("multiplayer");
+        this.actions?.onRefreshRooms();
+      });
+    }
     el("btn-hangar").addEventListener("click", () => {
       this.updateHangarPreview();
       this.showScreen("hangar");

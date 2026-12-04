@@ -27,7 +27,8 @@ import { LocalMatch } from "./LocalMatch";
 import { OnlineMatch } from "./OnlineMatch";
 import type { ActiveMatch } from "./ActiveMatch";
 import { UIManager, type ScreenName, type UIActions, type CreateRoomOptions } from "../ui/UI";
-import { NetClient, type NetEventName } from "../net/NetClient";
+import type { NetClient, NetEventName } from "../net/NetClient";
+import { MULTIPLAYER_ENABLED } from "../buildFlags";
 import type { PlaneRuntime } from "../../shared/types";
 
 export class Game {
@@ -39,7 +40,7 @@ export class Game {
   private ui = new UIManager();
   private input: InputManager;
   private audio = new AudioManager();
-  private net = new NetClient();
+  private net: NetClient | null = null;
   private physics?: PhysicsWorld;
   private cameraRig?: CameraRig;
   private environment?: Environment;
@@ -85,7 +86,6 @@ export class Game {
     this.input.setSettings(this.settings);
     this.audio.setVolume(this.settings.masterVolume);
     this.bindGlobalEvents();
-    this.bindNetwork();
     this.resize();
     if (import.meta.env.DEV) {
       (window as unknown as { __game: Game }).__game = this;
@@ -95,6 +95,7 @@ export class Game {
   async init(): Promise<void> {
     this.ui.setLoading(0.04, "Winding the propeller...");
     try {
+      await this.initMultiplayer();
       await this.assets.loadAll((loaded, total, label) => {
         this.ui.setLoading(0.05 + (loaded / total) * 0.58, `Loading ${label.replace(/-/g, " ")}`);
       });
@@ -133,10 +134,10 @@ export class Game {
       onJoinRoom: (roomId) => void this.joinRoom(roomId),
       onJoinCode: (code, name) => void this.joinCode(code, name),
       onLeaveLobby: () => void this.leaveOnline("multiplayer"),
-      onToggleReady: (ready) => this.net.setReady(ready),
-      onSetTeam: (team) => this.net.setTeam(team),
+      onToggleReady: (ready) => this.net?.setReady(ready),
+      onSetTeam: (team) => this.net?.setTeam(team),
       onSetAircraft: (aircraftId) => this.setAircraft(aircraftId),
-      onHostStart: () => this.net.startMatch(),
+      onHostStart: () => this.net?.startMatch(),
       onSaveSettings: (settings) => this.applySettings(settings),
       onResume: () => this.resume(),
       onPause: () => this.pause(),
@@ -144,7 +145,7 @@ export class Game {
       onRematch: () => this.rematch(),
       onReturnMenu: () => this.leaveActive("menu"),
       onChatSend: (text) => this.sendChat(text),
-      onLobbyChatSend: (text) => this.net.sendChat(text),
+      onLobbyChatSend: (text) => this.net?.sendChat(text),
       onOpenChat: () => this.openChat(),
       onToggleMusic: () => this.ui.setMusicEnabled(this.audio.toggleMusic()),
       onScreenChange: (screen) => this.screenChanged(screen),
@@ -189,8 +190,22 @@ export class Game {
     });
   }
 
+  private async initMultiplayer(): Promise<void> {
+    if (MULTIPLAYER_ENABLED) {
+      try {
+        const netModule = await import("../net/NetClient");
+        this.net = new netModule.NetClient();
+        this.bindNetwork();
+      } catch (error) {
+        console.error("Multiplayer client failed to load; continuing solo.", error);
+      }
+    }
+  }
+
   private bindNetwork(): void {
-    this.net.setEvents({
+    const net = this.net;
+    if (!net) return;
+    net.setEvents({
       onServerStatus: (status, text) => this.ui.setServerStatus(status, text),
       onRooms: (rooms) => this.ui.setRoomList(rooms),
       onJoined: (room) => this.onRoomJoined(room),
@@ -209,11 +224,12 @@ export class Game {
   }
 
   private async refreshRooms(): Promise<void> {
-    if (this.roomsBusy) return;
+    const net = this.net;
+    if (!net || this.roomsBusy) return;
     this.roomsBusy = true;
     this.ui.setMpConnecting(true, "SCANNING THE SKIES...");
     try {
-      await this.net.listRooms();
+      await net.listRooms();
     } finally {
       this.roomsBusy = false;
       this.ui.setMpConnecting(false);
@@ -221,43 +237,51 @@ export class Game {
   }
 
   private async quickMatch(name: string): Promise<void> {
-    this.net.setIdentity(name, this.ui.aircraftId);
+    const net = this.net;
+    if (!net) return;
+    net.setIdentity(name, this.ui.aircraftId);
     this.ui.setMpError("");
     this.ui.setMpConnecting(true, "FINDING AN OPEN SORTIE...");
     try {
-      await this.net.quickMatch(name, this.ui.aircraftId);
+      await net.quickMatch(name, this.ui.aircraftId);
     } finally {
       this.ui.setMpConnecting(false);
     }
   }
 
   private async createRoom(options: CreateRoomOptions): Promise<void> {
-    this.net.setIdentity(options.name, this.ui.aircraftId);
+    const net = this.net;
+    if (!net) return;
+    net.setIdentity(options.name, this.ui.aircraftId);
     this.ui.setMpError("");
     this.ui.setMpConnecting(true, "BUILDING A NEW SORTIE...");
     try {
-      await this.net.create({ mode: options.mode, maxPlayers: options.maxPlayers, isPrivate: options.isPrivate });
+      await net.create({ mode: options.mode, maxPlayers: options.maxPlayers, isPrivate: options.isPrivate });
     } finally {
       this.ui.setMpConnecting(false);
     }
   }
 
   private async joinRoom(roomId: string): Promise<void> {
-    this.net.setIdentity(this.ui.getPlayerName(), this.ui.aircraftId);
+    const net = this.net;
+    if (!net) return;
+    net.setIdentity(this.ui.getPlayerName(), this.ui.aircraftId);
     this.ui.setMpError("");
     this.ui.setMpConnecting(true, "JOINING SORTIE...");
     try {
-      await this.net.joinById(roomId);
+      await net.joinById(roomId);
     } finally {
       this.ui.setMpConnecting(false);
     }
   }
 
   private async joinCode(code: string, name: string): Promise<void> {
+    const net = this.net;
+    if (!net) return;
     this.ui.setMpError("");
     this.ui.setMpConnecting(true, "LOOKING UP ROOM CODE...");
     try {
-      await this.net.joinCode(code, name, this.ui.aircraftId);
+      await net.joinCode(code, name, this.ui.aircraftId);
     } finally {
       this.ui.setMpConnecting(false);
     }
@@ -365,11 +389,12 @@ export class Game {
     this.audio.setCombatMusic(false);
     this.ui.showScreen("multiplayer", false);
     this.audio.setMenuMusic(true);
-    this.net.listRooms().catch(() => undefined);
+    this.net?.listRooms().catch(() => undefined);
   }
 
   private startOnlineMatch(): void {
-    if (!this.physics || !this.effects || !this.cameraRig || !this.net.room) return;
+    const room = this.net?.room;
+    if (!this.physics || !this.effects || !this.cameraRig || !room) return;
     this.endCurrentSession();
     this.activeMode = "online";
     this.ended = false;
@@ -388,7 +413,7 @@ export class Game {
       input: this.input,
       camera: this.cameraRig,
       settings: this.settings,
-      room: this.net.room,
+      room,
       callbacks: {
         onKilled: () => this.ui.showToast("SHOT DOWN · REDEPLOYING...", 2),
         onSpawn: () => this.ui.showToast("REDEPLOYED", 1.4),
@@ -453,7 +478,7 @@ export class Game {
 
   private setAircraft(aircraftId: string): void {
     this.ui.aircraftId = aircraftId;
-    if (this.activeMode === "online" && !this.onlineMatch) this.net.setAircraft(aircraftId);
+    if (this.activeMode === "online" && !this.onlineMatch) this.net?.setAircraft(aircraftId);
     if (this.menuPlane) {
       this.scene.remove(this.menuPlane.group);
       this.menuPlane = undefined;
@@ -493,7 +518,7 @@ export class Game {
 
   private startSolo(config: SoloConfig): void {
     if (!this.physics || !this.effects || !this.cameraRig) return;
-    void this.net.leave();
+    void this.net?.leave();
     this.activeMode = "solo";
     this.endCurrentSession();
     this.settings.playerName = this.ui.getPlayerName();
@@ -553,8 +578,9 @@ export class Game {
 
   private rematch(): void {
     if (this.activeMode === "online") {
-      if (this.net.sessionId && this.latestLobbyHost === this.net.sessionId) {
-        this.net.startMatch();
+      const net = this.net;
+      if (net?.sessionId && this.latestLobbyHost === net.sessionId) {
+        net.startMatch();
         this.ui.showToast("RESTARTING SORTIE...", 1.6);
       } else {
         this.ui.showToast("WAITING FOR THE HOST...", 1.8);
@@ -601,16 +627,17 @@ export class Game {
     this.input.releasePointerLock();
     this.ui.showMenu();
     this.ui.hideHud();
-    this.menuPlane && (this.menuPlane.group.visible = !this.net.joined);
+    this.menuPlane && (this.menuPlane.group.visible = !this.net?.joined);
     this.audio.stopEngine();
     this.audio.setMenuMusic(true);
   }
 
   private leaveOnline(destination: "menu" | "multiplayer"): void {
     this.activeMode = null;
-    const room = this.net.room;
+    const net = this.net;
+    const room = net?.room;
     this.endCurrentSession();
-    this.net.leave().catch(() => undefined);
+    net?.leave().catch(() => undefined);
     this.onlineMatch = null;
     this.paused = false;
     this.ended = false;
